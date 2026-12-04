@@ -14,6 +14,7 @@ into ROS 2. On the real drone, a Jetson runs the same mapping with a Stereolabs 
 | [`tools/`](tools) | Flight recorder and replay; save, reload and monitor the occupancy map (works with all three setups) |
 | [`tests/`](tests) | Test suite (`make test`), no simulator or camera needed |
 | [`laptop/`](laptop) | One-command scripts for the whole stack on a laptop, and the demo guide |
+| [`docs/`](docs) | [UML diagrams](docs/UML.md) of the design: use cases, components, deployment, classes, sequences, states |
 | [`Makefile`](Makefile) | One-command install and run targets for both (`make help`) |
 
 ## Environment
