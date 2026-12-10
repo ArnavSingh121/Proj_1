@@ -9,7 +9,9 @@
 #   odometry   /rtabmap/odom against /uav/odom: ATE RMSE / mean / max (m), heading RMSE (deg), drift at the end
 #   map path   RTAB-Map's optimized keyframe poses (poses.txt, from its database at landing) against /uav/odom.
 #              Not /rtabmap/mapPath: all its poses carry the time of the message, not their own.
-#   tracking   share of odometry messages with a pose, times it lost track, longest stretch without a pose
+#   tracking   share of odometry messages with a pose, times it lost track, longest stretch without a pose.
+#              A drone flight on the ZED's own odometry (use_zed_odometry:=true) has no /rtabmap/odom: its
+#              tracking comes from the ZED's status topic, and its odometry from /zed/zed_node/odom.
 #   map        known / occupied / free area of map.yaml, and the share of the warehouse seen
 # Usage: tools/evaluate_flight.py [flight ...] [--check] [--max-odom-ate 1.2] [--max-map-ate 0.35]
 #                                 [--min-tracked 95] [--min-known 40]           (make evaluate FLIGHT=...)
@@ -30,6 +32,14 @@ import map_tools  # noqa: E402
 
 TRUTH = '/uav/odom'
 ODOM = '/rtabmap/odom'
+ZED_ODOM = '/zed/zed_node/odom'  # keeps publishing, frozen, while the ZED has lost track
+ZED_STATUS = '/zed/zed_node/pose/status'  # zed_msgs/PosTrackStatus, no header
+
+
+def zed_tracking_ok(data):
+    """Whether a serialized PosTrackStatus says the ZED's odometry tracked (odometry_status OK = 0). Read from
+    the bytes, so zed_msgs need not be installed: a 4-byte CDR header, then odometry_status (uint8)."""
+    return data[4] == 0
 
 
 def stamp(header):
@@ -43,7 +53,8 @@ def pose_row(t, pose):
 
 
 def read_bag(bag_dir):
-    """(truth, odometry, odometry stamps, valid flags, odometry recorded?) from a recorded flight's bag."""
+    """(truth, odometry, tracking stamps, valid flags, the topic tracking comes from or None) from a recorded
+    flight's bag. The odometry is RTAB-Map's, or else the ZED's."""
     import rosbag2_py
     from rclpy.serialization import deserialize_message
     from rosidl_runtime_py.utilities import get_message
@@ -54,16 +65,23 @@ def read_bag(bag_dir):
     reader.open(rosbag2_py.StorageOptions(uri=bag_dir, storage_id=storage),
                 rosbag2_py.ConverterOptions(input_serialization_format='cdr', output_serialization_format='cdr'))
     types = {t.name: t.type for t in reader.get_all_topics_and_types()}
-    wanted = [t for t in (TRUTH, ODOM) if t in types]
+    wanted = [t for t in (TRUTH, ODOM, ZED_ODOM, ZED_STATUS) if t in types]
     # Only these topics are read from storage: the camera images stay on disk.
     reader.set_filter(rosbag2_py.StorageFilter(topics=wanted))
-    classes = {t: get_message(types[t]) for t in wanted}
+    classes = {t: get_message(types[t]) for t in wanted if t != ZED_STATUS}
     truth, odom, stamps, valid = [], [], [], []
+    zed_odom, zed_stamps, zed_valid = [], [], []
     while reader.has_next():
-        topic, data, _ = reader.read_next()
+        topic, data, t = reader.read_next()
+        if topic == ZED_STATUS:
+            zed_stamps.append(t * 1e-9)  # no header: the time it was recorded
+            zed_valid.append(zed_tracking_ok(data))
+            continue
         msg = deserialize_message(data, classes[topic])
         if topic == TRUTH:
             truth.append(pose_row(stamp(msg.header), msg.pose.pose))
+        elif topic == ZED_ODOM:
+            zed_odom.append(pose_row(stamp(msg.header), msg.pose.pose))
         else:
             q = msg.pose.pose.orientation
             ok = flight_eval.odometry_valid((q.x, q.y, q.z, q.w), msg.pose.covariance[0])
@@ -72,7 +90,10 @@ def read_bag(bag_dir):
             if ok:
                 odom.append(pose_row(stamp(msg.header), msg.pose.pose))
     truth.sort()
-    return truth, odom, stamps, valid, ODOM in types
+    if stamps or not zed_odom:
+        return truth, odom, stamps, valid, ODOM if ODOM in types else None
+    # Without a status (recorded before it was), the ZED's frozen poses do not tell when it lost track.
+    return truth, sorted(zed_odom), zed_stamps, zed_valid, ZED_STATUS if zed_stamps else None
 
 
 def evaluate(folder, limits, bag_reader=read_bag):
@@ -82,9 +103,9 @@ def evaluate(folder, limits, bag_reader=read_bag):
     if not os.path.exists(os.path.join(bag, 'metadata.yaml')):
         result['error'] = 'no closed recording (bag/metadata.yaml)'
         return result
-    truth_rows, odom, stamps, valid, has_odom = bag_reader(bag)
-    if has_odom:
-        result['tracking'] = flight_eval.tracking(stamps, valid)
+    truth_rows, odom, stamps, valid, tracking_topic = bag_reader(bag)
+    if tracking_topic:
+        result['tracking'] = {**flight_eval.tracking(stamps, valid), 'source': tracking_topic}
     if truth_rows:
         a = np.array(truth_rows)
         truth = (a[:, 0], a[:, 1:4], a[:, 4])

@@ -176,7 +176,7 @@ def fake_flight(tmp_path, drift=0.0):
 
     def reader(bag):
         assert bag == str(folder / 'bag')
-        return truth, odom, stamps, [True] * len(odom), True
+        return truth, odom, stamps, [True] * len(odom), evaluate_flight.ODOM
     return folder, reader
 
 
@@ -212,7 +212,7 @@ def test_evaluate_fails_a_drifting_flight(tmp_path):
 def test_a_drone_flight_without_ground_truth_is_not_judged(tmp_path):
     folder, _ = fake_flight(tmp_path)
     r = evaluate_flight.evaluate(str(folder), flight_eval.LIMITS,
-                                 bag_reader=lambda bag: ([], [], [0, 1], [True, False], True))
+                                 bag_reader=lambda bag: ([], [], [0, 1], [True, False], evaluate_flight.ODOM))
     assert r['ground_truth'] is False and 'result' not in r
     assert r['tracking']['tracked_percent'] == 50.0
     assert 'area_seen_percent' not in r['map']  # not the sim warehouse
@@ -282,3 +282,62 @@ def test_route_stays_in_the_open_floor_of_the_warehouse():
         t = 0 if (a == b).all() else np.clip((p - a) @ (b - a) / ((b - a) @ (b - a)), 0, 1)
         assert np.linalg.norm(a + t * (b - a) - p) >= 0.9
     assert flight_route.length(MOVES) == pytest.approx(22.0)
+
+
+def write_bag(path, messages):
+    """A sqlite3 bag of `messages` [(topic, type, seconds, serialized bytes)], as the recorder writes it."""
+    rosbag2_py = pytest.importorskip('rosbag2_py')
+    writer = rosbag2_py.SequentialWriter()
+    writer.open(rosbag2_py.StorageOptions(uri=str(path), storage_id='sqlite3'),
+                rosbag2_py.ConverterOptions(input_serialization_format='cdr', output_serialization_format='cdr'))
+    for topic, kind in sorted({(m[0], m[1]) for m in messages}):
+        writer.create_topic(rosbag2_py.TopicMetadata(name=topic, type=kind, serialization_format='cdr'))
+    for topic, _, seconds, data in messages:
+        writer.write(topic, data, int(seconds * 1e9))
+    del writer  # closes the bag and writes metadata.yaml
+
+
+def zed_status(odometry_status):
+    """A serialized zed_msgs/PosTrackStatus: CDR header, odometry_status, spatial_memory_status (OFF)."""
+    return b'\x00\x01\x00\x00' + bytes([odometry_status, 3])
+
+
+def test_zed_status_bytes_are_read_as_zed_msgs_serializes_them():
+    msgs = pytest.importorskip('zed_msgs.msg')
+    from rclpy.serialization import serialize_message
+    for status in (0, 1, 2):
+        data = serialize_message(msgs.PosTrackStatus(odometry_status=status, spatial_memory_status=3))
+        assert evaluate_flight.zed_tracking_ok(data) is (status == 0)
+        assert data[:6] == zed_status(status)
+
+
+def test_a_flight_on_the_zed_odometry_is_tracked_by_its_status(tmp_path):
+    """use_zed_odometry:=true: no /rtabmap/odom, and the ZED's odometry freezes rather than saying it is lost."""
+    from nav_msgs.msg import Odometry
+    from rclpy.serialization import serialize_message
+    messages = []
+    for i in range(10):
+        odom = Odometry()
+        odom.header.stamp.sec, odom.pose.pose.position.x, odom.pose.pose.orientation.w = 100 + i, 0.5 * i, 1.0
+        messages.append((evaluate_flight.ZED_ODOM, 'nav_msgs/msg/Odometry', 100 + i, serialize_message(odom)))
+        lost = i in (4, 5)
+        messages.append((evaluate_flight.ZED_STATUS, 'zed_msgs/msg/PosTrackStatus', 100 + i, zed_status(2 if lost else 0)))
+    write_bag(tmp_path / 'bag', messages)
+    truth, odom, stamps, valid, topic = evaluate_flight.read_bag(str(tmp_path / 'bag'))
+    assert truth == [] and topic == evaluate_flight.ZED_STATUS
+    assert [round(r[1], 1) for r in odom] == [0.5 * i for i in range(10)]
+    assert valid == [i not in (4, 5) for i in range(10)]
+    r = evaluate_flight.evaluate(str(tmp_path), flight_eval.LIMITS)
+    assert r['tracking']['source'] == evaluate_flight.ZED_STATUS
+    assert r['tracking']['tracked_percent'] == 80.0
+
+
+def test_without_a_status_the_zed_odometry_is_not_scored_for_tracking(tmp_path):
+    """Recorded before pose/status was: the frozen poses do not tell when the ZED lost track."""
+    from nav_msgs.msg import Odometry
+    from rclpy.serialization import serialize_message
+    odom = Odometry()
+    odom.pose.pose.orientation.w = 1.0
+    write_bag(tmp_path / 'bag', [(evaluate_flight.ZED_ODOM, 'nav_msgs/msg/Odometry', 1, serialize_message(odom))])
+    assert evaluate_flight.read_bag(str(tmp_path / 'bag'))[4] is None
+    assert 'tracking' not in evaluate_flight.evaluate(str(tmp_path), flight_eval.LIMITS)

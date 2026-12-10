@@ -17,10 +17,11 @@ ZED = '/zed/zed_node/'  # topic root of zed_wrapper v5 (camera_name 'zed', node_
 ODOM_SELF_FILTER = '--Vis/MinDepth 0.3'
 SELF_FILTER = '--Grid/RangeMin 0.3 ' + ODOM_SELF_FILTER
 # What tools/flight_recorder.py records from arm to disarm: the ZED (enough to replay a flight through
-# RTAB-Map on a laptop: tools/replay_flight.sh) and our outputs.
+# RTAB-Map on a laptop: tools/replay_flight.sh) and our outputs. The ZED publishes pose/status, when it lost
+# track (tools/evaluate_flight.py), only while something subscribes: recording it turns it on.
 RECORD_TOPICS = [ZED + 'rgb/color/rect/image', ZED + 'rgb/color/rect/camera_info', ZED + 'depth/depth_registered',
-                 ZED + 'depth/camera_info', ZED + 'imu/data', ZED + 'odom', '/tf', '/tf_static', '/rtabmap/odom',
-                 '/rtabmap/mapPath', '/mavros/local_position/pose']
+                 ZED + 'depth/camera_info', ZED + 'imu/data', ZED + 'odom', ZED + 'pose/status', '/tf', '/tf_static',
+                 '/rtabmap/odom', '/rtabmap/mapPath', '/mavros/local_position/pose']
 
 
 def generate_launch_description():
