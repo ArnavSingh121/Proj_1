@@ -481,6 +481,9 @@ make jetson-verify                # while it runs: depth comes from the ZED SDK 
   `Grid/RangeMin` / `Vis/MinDepth`), so the drone's own props and legs don't end up in the map.
 - To watch the map from a laptop, use the same `ROS_DOMAIN_ID` on both and run `rtabmap_viz` there,
   or start with `rtabmap_viz:=true` if the Jetson has a screen.
+- A ZED recording (`.svo2`, e.g. from ZED Explorer) can stand in for the camera, on any machine with the
+  ZED SDK: `ZED_MODEL=zed2i ./jetson/run.sh svo_path:=$HOME/data/halls.svo2`. Everything runs on the
+  recording's clock; MAVROS and the flight recorder stay off.
 
 ## Work in progress
 
