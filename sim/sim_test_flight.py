@@ -24,6 +24,8 @@ RATE = 20.0        # setpoints per second (PX4 leaves Offboard below 2)
 TAKEOFF_TIMEOUT = 60  # s (sim time) to climb to the route's altitude
 UP = 0.15          # m below the altitude that counts as up
 MAX_STRAY = 1.5    # m between the drone and its setpoint before the flight is called off
+FACING = math.radians(5)  # heading error that counts as facing the route's start before it begins
+TURN_TIMEOUT = 30  # s (sim time) to turn to the route's start heading once up
 LAND_TIMEOUT = 90  # s (sim time) for landing and the automatic disarm
 ON_GROUND = 1      # mavros_msgs/ExtendedState.LANDED_STATE_ON_GROUND
 
@@ -34,6 +36,7 @@ class RouteFlight(Node):
         self.state = State()
         self.landed = None
         self.position = None
+        self.yaw = None
         self.moves = flight_route.segments()
         self.setpoints = self.create_publisher(PoseStamped, '/mavros/setpoint_position/local', 10)
         self.create_subscription(State, '/mavros/state', self.on_state, 10)
@@ -49,8 +52,9 @@ class RouteFlight(Node):
         self.landed = msg.landed_state
 
     def on_pose(self, msg):
-        p = msg.pose.position
+        p, q = msg.pose.position, msg.pose.orientation
         self.position = (p.x, p.y, p.z)
+        self.yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
 
     def now(self):
         return self.get_clock().now().nanoseconds * 1e-9
@@ -98,7 +102,11 @@ class RouteFlight(Node):
         home = (self.position[0], self.position[1])
         first = flight_route.setpoint(self.moves, 0.0)
         start = (home[0] + first[0], home[1] + first[1], first[2], first[3])
-        self.stream(2.0, start)  # PX4 enters Offboard only once setpoints are already arriving
+        # Climb facing whichever way PX4 thinks it faces: on the ground the drone cannot turn, so a heading
+        # error of even a few degrees winds up its yaw and roll control until a motor saturates and,
+        # at ~85% hover thrust, it never lifts off. It turns to the route's heading once up.
+        climb = start[:3] + (self.yaw,)
+        self.stream(2.0, climb)  # PX4 enters Offboard only once setpoints are already arriving
 
         deadline = time.monotonic() + 60
         while not (self.state.armed and self.state.mode == 'OFFBOARD'):
@@ -109,7 +117,7 @@ class RouteFlight(Node):
                 self.call(self.set_mode, SetMode.Request(custom_mode='OFFBOARD'))
             if not self.state.armed:
                 self.call(self.arming, CommandBool.Request(value=True))
-            self.stream(1.0, start)
+            self.stream(1.0, climb)
         # The climb is not part of the timed route: how long it takes varies (see flight_route.py).
         self.get_logger().info(f'Armed: climbing to {start[2]} m')
         end = self.now() + TAKEOFF_TIMEOUT
@@ -117,7 +125,8 @@ class RouteFlight(Node):
             if self.now() > end:
                 raise RuntimeError(f'the drone did not climb to {start[2]} m in {TAKEOFF_TIMEOUT} s '
                                    f'(at {self.position[2]:.2f} m)')
-            self.stream(0.5, start)
+            self.stream(0.5, climb)
+        self.turn_to(climb, start[3])
         self.get_logger().info(f'Up: flying the route ({flight_route.length(self.moves):.0f} m, '
                                f'{flight_route.duration(self.moves):.0f} s of sim time)')
 
@@ -143,7 +152,24 @@ class RouteFlight(Node):
             if self.now() > end:
                 raise RuntimeError('the drone did not land and disarm in time')
             self.spin_for(0.5)
+        # Disarmed, PX4 goes back to the mode it was asked for, Offboard, and with no setpoints streaming that
+        # fails its arming checks (offboard_control_signal_lost): leave it in Hold, as the sim starts.
+        self.call(self.set_mode, SetMode.Request(custom_mode='AUTO.LOITER'))
         self.get_logger().info('Landed and disarmed')
+
+    def turn_to(self, pose, yaw):
+        """Turns on the spot at the route's yaw rate from `pose` to `yaw`, then waits until the drone faces it."""
+        turn = math.remainder(yaw - pose[3], 2 * math.pi)
+        t0 = self.now()
+        while (t := self.now() - t0) < abs(turn) / flight_route.YAW_RATE:
+            self.send(*pose[:3], pose[3] + math.copysign(flight_route.YAW_RATE * t, turn))
+            self.spin_for(1 / RATE)
+        end = self.now() + TURN_TIMEOUT
+        while abs(math.remainder(yaw - self.yaw, 2 * math.pi)) > FACING:
+            if self.now() > end:
+                raise RuntimeError(f'the drone did not turn to {math.degrees(yaw):.0f} deg in {TURN_TIMEOUT} s '
+                                   f'(at {math.degrees(self.yaw):.0f} deg)')
+            self.stream(0.5, pose[:3] + (yaw,))
 
     def abort(self):
         """Lands wherever the drone is, so a failed run never leaves it flying."""

@@ -39,13 +39,14 @@ if [ "${GUI:-false}" != true ]; then export HEADLESS=1; fi
 say() { echo "[sim-test $(date +%H:%M:%S)] $*"; }
 
 # Each part runs in its own session, so stopping it also stops everything it started (Gazebo, RTAB-Map's nodes).
+# A script starts its background commands with SIGINT ignored, and ros2 launch keeps that: env gives it back.
 # A `ros2 launch` gets Ctrl+C alone: it then stops its nodes itself. Sent to all of them at once, a node with
 # respawn (the flight recorder) can exit first and be started again, and the launch hangs until killed.
 PIDS=()
 GROUP_STOP=()
 start() {
   local name=$1; shift
-  setsid "$@" </dev/null >"$LOGS/$name.log" 2>&1 &
+  setsid env --default-signal=INT "$@" </dev/null >"$LOGS/$name.log" 2>&1 &
   PIDS=("$!" "${PIDS[@]}")  # stopped newest first
   if [ "$name" = sim ] || [ "$name" = bridge ]; then GROUP_STOP+=("$!"); fi
   say "started $name (log: $LOGS/$name.log)"
@@ -101,7 +102,8 @@ wait_for 180 "visual odometry from RTAB-Map" timeout 10 ros2 topic echo --once /
 failed=0
 for run in $(seq 1 "$RUNS"); do
   if [ "$run" -gt 1 ]; then
-    "$HERE/sim/reset_drone.sh" "$PX4_DIR" >>"$LOGS/reset.log" 2>&1 || { say "FAIL: could not reset the drone"; failed=1; break; }
+    READY_WAIT=30 "$HERE/sim/reset_drone.sh" "$PX4_DIR" >>"$LOGS/reset.log" 2>&1 ||
+      { say "FAIL: could not reset the drone: $(tail -n 1 "$LOGS/reset.log")"; failed=1; break; }
   fi
   say "run $run of $RUNS: flying the route"
   before="$(newest_flight)"

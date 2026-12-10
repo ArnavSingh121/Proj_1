@@ -67,6 +67,17 @@ def test_noise_shows_up_as_its_rms():
     assert r['ate_rmse_m'] == pytest.approx(.05 * math.sqrt(3), rel=0.1)
 
 
+def test_a_drone_that_never_took_off_scores_its_jitter_not_a_turn():
+    """With no path to fit, a best-fit rotation would fit the noise; the start pose aligns instead."""
+    rng = np.random.default_rng(2)
+    still = [(rng.normal(0, .003), rng.normal(0, .003), 0.0, 0.1) for _ in range(300)]
+    est = moved([(x + .001, y - .002, z, w) for x, y, z, w in still], 1.2, 4.0, -2.0)
+    r = flight_eval.trajectory_error(truth_of(still), estimate_of(est))
+    assert r['path_m'] > 0 and r['drift_percent'] is None
+    assert r['yaw_rmse_deg'] == pytest.approx(0, abs=1e-6)
+    assert r['ate_max_m'] < 0.01
+
+
 def test_estimates_are_compared_with_the_truth_at_their_own_time():
     """Odometry at 15 Hz, truth at 10 Hz: the truth is interpolated, heading through +-180 deg included."""
     pts = [(0.1 * i, 0, 1, math.remainder(3.0 + 0.01 * i, 2 * math.pi)) for i in range(100)]
@@ -193,7 +204,7 @@ def test_map_poses_are_read_from_poses_txt_with_their_own_times(tmp_path):
 
 
 def test_evaluate_fails_a_drifting_flight(tmp_path):
-    folder, reader = fake_flight(tmp_path, drift=0.01)  # 2 m by the end
+    folder, reader = fake_flight(tmp_path, drift=0.03)  # 6 m by the end
     r = evaluate_flight.evaluate(str(folder), flight_eval.LIMITS, bag_reader=reader)
     assert r['result'] == 'FAIL' and any('odometry error' in f for f in r['failures'])
 

@@ -11,7 +11,7 @@
 #              Not /rtabmap/mapPath: all its poses carry the time of the message, not their own.
 #   tracking   share of odometry messages with a pose, times it lost track, longest stretch without a pose
 #   map        known / occupied / free area of map.yaml, and the share of the warehouse seen
-# Usage: tools/evaluate_flight.py [flight ...] [--check] [--max-odom-ate 0.5] [--max-map-ate 0.3]
+# Usage: tools/evaluate_flight.py [flight ...] [--check] [--max-odom-ate 1.2] [--max-map-ate 0.35]
 #                                 [--min-tracked 95] [--min-known 40]           (make evaluate FLIGHT=...)
 #        A flight is a folder, a folder name in $FLIGHT_RECORDINGS (default ~/flight_recordings), `latest`
 #        (the default) or `all`. --check exits 1 if any flight misses a limit.

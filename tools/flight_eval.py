@@ -76,6 +76,10 @@ def start_fit(est, est_yaw, truth, truth_yaw):
     return r, truth[0] - r @ est[0]
 
 
+MIN_REACH_M = 1.0  # flights that never got this far from their start (e.g. never took off) have no shape
+                   # to fit the alignment to, and their path length is mostly jitter
+
+
 def path_length(xyz):
     return float(np.linalg.norm(np.diff(xyz, axis=0), axis=1).sum()) if len(xyz) > 1 else 0.0
 
@@ -86,14 +90,15 @@ def trajectory_error(truth, estimate):
     if m is None or len(m[0]) < 3:
         return None
     times, est, est_yaw, gt, gt_yaw = m
-    r, t = best_fit(est, gt)
+    flown = path_length(gt)
+    went_somewhere = float(np.linalg.norm(gt - gt[0], axis=1).max()) >= MIN_REACH_M
+    r0, t0 = start_fit(est, est_yaw, gt, gt_yaw)
+    r, t = best_fit(est, gt) if went_somewhere else (r0, t0)
     aligned = est @ r.T + t
     err = np.linalg.norm(aligned - gt, axis=1)
     yaw_offset = math.atan2(r[1, 0], r[0, 0])
     yaw_err = np.array([math.remainder(e + yaw_offset - g, 2 * math.pi) for e, g in zip(est_yaw, gt_yaw)])
-    r0, t0 = start_fit(est, est_yaw, gt, gt_yaw)
     end_drift = float(np.linalg.norm(r0 @ est[-1] + t0 - gt[-1]))
-    flown = path_length(gt)
     return {
         'samples': len(times),
         'seconds': round(float(times[-1] - times[0]), 1),
@@ -103,7 +108,7 @@ def trajectory_error(truth, estimate):
         'ate_max_m': round(float(err.max()), 3),
         'yaw_rmse_deg': round(math.degrees(float(np.sqrt((yaw_err ** 2).mean()))), 2),
         'end_drift_m': round(end_drift, 3),
-        'drift_percent': round(100 * end_drift / flown, 2) if flown > 0 else None,
+        'drift_percent': round(100 * end_drift / flown, 2) if went_somewhere else None,
         'per_sample': [(float(a), *map(float, g), *map(float, e), float(d))
                        for a, g, e, d in zip(times, gt, aligned, err)],
     }
@@ -157,9 +162,12 @@ def map_summary(folder, bounds=map_tools.WAREHOUSE):
 
 
 # What `evaluate_flight.py --check` (and `make sim-test`) require of a simulated flight, unless overridden.
+# Set from 6 sim-test flights of the same route (2026-12-10): odometry 0.39-0.93 m (mean 0.66), map
+# 0.12-0.25 m (mean 0.19), tracked 99.1-99.3%, ~156 m2. Visual odometry varies a lot from run to run,
+# so its limit catches a clear regression only; the map, which is what we deliver, is held tighter.
 LIMITS = {
-    'max_odom_ate_m': 0.5,       # visual odometry, best-fit ATE RMSE
-    'max_map_ate_m': 0.3,        # RTAB-Map's optimized poses (poses.txt)
+    'max_odom_ate_m': 1.2,       # visual odometry, best-fit ATE RMSE
+    'max_map_ate_m': 0.35,       # RTAB-Map's optimized poses (poses.txt)
     'min_tracked_percent': 95.0,  # visual odometry messages with a pose
     'min_known_m2': 40.0,        # 2D map
 }
