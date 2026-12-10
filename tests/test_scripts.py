@@ -566,6 +566,8 @@ def test_not_jetson_guard(stubs, machine, ok):
      'source /opt/ros/humble/setup.bash && python3 tools/map_monitor.py --ros-args -p use_sim_time:=true'),
     (['coverage'],
      'source /opt/ros/humble/setup.bash && python3 tools/coverage_monitor.py --ros-args -p use_sim_time:=true'),
+    (['view-camera'], './tools/view_camera.sh zed'),
+    (['view-camera', 'CAMERA=sim'], './tools/view_camera.sh sim'),
     (['zed-usb'], './zed_usb/run.sh flip:=false'),
     (['zed-usb', 'FLIP=true'], './zed_usb/run.sh flip:=true'),
     (['jetson', 'ZED_MODEL=zed2i'], 'ZED_MODEL=zed2i ./jetson/run.sh'),
@@ -790,3 +792,44 @@ def test_replay_flight_explains_a_missing_or_unfinished_recording(stubs, tmp_pat
     assert 'no flight' in replay(stubs, tmp_path, 'nope').stderr
     (tmp_path / 'flight_recordings' / 'cut').mkdir(parents=True)  # power cut: the bag never closed
     assert 'no closed recording' in replay(stubs, tmp_path, 'cut').stderr
+
+
+# ---- tools/view_camera.sh ----
+
+# python3 is stubbed in bash: a Python stub would run itself through the python3 stub.
+VIEW_STUB = ('echo "$(basename "$0") $*" >> "$(dirname "$0")/../log/view.txt"\n'
+             'echo "$FASTRTPS_DEFAULT_PROFILES_FILE $PYTHONNOUSERSITE" >> "$(dirname "$0")/../log/view_env.txt"\n')
+
+
+def view_camera(stubs, *args, profile=None):
+    stubs.add('python3', script=VIEW_STUB)
+    env = stubs.env(ROS_OVERLAY=stubs.overlay)
+    env.pop('FASTRTPS_DEFAULT_PROFILES_FILE', None)
+    if profile:
+        env['FASTRTPS_DEFAULT_PROFILES_FILE'] = profile
+    return run([str(REPO / 'tools/view_camera.sh'), *args], env=env)
+
+
+@needs_ros_setup
+@pytest.mark.parametrize('args, camera', [([], 'zed'), (['sim'], 'sim')])
+def test_view_camera_runs_the_viewer_for_that_camera(stubs, args, camera):
+    result = view_camera(stubs, *args)
+    assert result.returncode == 0, result.stderr
+    assert (stubs.log / 'view.txt').read_text().splitlines() == [
+        f'python3 {REPO}/tools/camera_view.py --ros-args -p camera:={camera}']
+
+
+@needs_ros_setup
+@pytest.mark.parametrize('profile', [None, '/my/profile.xml'])
+def test_view_camera_uses_the_shared_memory_profile_and_system_python_packages(stubs, profile):
+    """The images come over shared memory, as from the camera scripts, or they arrive at a few Hz;
+    a profile the user set is kept. A NumPy 2 in ~/.local would break the system OpenCV."""
+    assert view_camera(stubs, profile=profile).returncode == 0
+    expected = f'{profile or REPO / "sim/fastdds.xml"} 1'
+    assert (stubs.log / 'view_env.txt').read_text().splitlines() == [expected]
+
+
+def test_view_camera_refuses_unknown_cameras(stubs):
+    result = view_camera(stubs, 'usb')
+    assert result.returncode == 1 and "camera 'usb'" in result.stderr
+    assert not (stubs.log / 'view.txt').exists()

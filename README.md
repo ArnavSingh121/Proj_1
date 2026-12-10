@@ -11,7 +11,7 @@ into ROS 2. On the real drone, a Jetson runs the same mapping with a Stereolabs 
 | [`sim/`](sim) | Simulation: custom drone models, launch, bridge and RTAB-Map scripts |
 | [`jetson/`](jetson) | Real drone: install script and launch files for the Jetson + ZED |
 | [`zed_usb/`](zed_usb) | The real ZED on a laptop without an NVIDIA GPU (CPU depth, same topics as on the drone) |
-| [`tools/`](tools) | Flight recorder and replay; save, reload and monitor the occupancy map (works with all three setups) |
+| [`tools/`](tools) | Flight recorder and replay; save, reload and monitor the occupancy map; camera viewer (works with all three setups) |
 | [`tests/`](tests) | Test suite (`make test`), no simulator or camera needed |
 | [`laptop/`](laptop) | One-command scripts for the whole stack on a laptop, and the demo guide |
 | [`Makefile`](Makefile) | One-command install and run targets for both (`make help`) |
@@ -277,6 +277,30 @@ saved, and the next takeoff starts a new folder and a new map.
 
 On the Jetson, `make jetson-autostart ZED_MODEL=zed2i` starts everything at power-on.
 
+### Looking at what the camera sees
+
+`make view-camera` ([`tools/view_camera.sh`](tools/view_camera.sh)) shows the camera's color and depth
+images side by side in one resizable window, at the rate they arrive (shown in the corner), live or while
+a recording is replayed. Next to RTAB-Map's viewer, which shows only the frames it keeps for the map
+(one or two a second), it shows the recording as it really plays:
+
+```bash
+laptop/replay_map.sh halls     # terminal 1: replay a recording through RTAB-Map
+make view-camera               # terminal 2: the same recording, every frame
+make view-camera CAMERA=sim    # the simulated camera instead of the ZED
+```
+
+- `CAMERA=zed` (the default) shows the ZED's topics, whoever publishes them: `make jetson`,
+  `make zed-usb`, `make replay-flight` or `laptop/replay_map.sh` of a ZED recording, or a plain
+  `ros2 bag play <bag folder> --loop`. `CAMERA=sim` shows the simulated camera from `make bridge`.
+- Depth is colored red (0.3 m and closer) through green to blue (10 m and farther); black has no depth.
+  A strip along one side is normal for stereo depth: only one lens sees it.
+- It uses the terminal's `ROS_DOMAIN_ID` and `ROS_LOCALHOST_ONLY`, which must match the camera's or
+  replay's (the laptop scripts use 1 and 1). If no images arrive within a few seconds, it says so.
+- In RTAB-Map's viewer, the scattered green and yellow dots are the visual odometry's features, colored
+  as in its Odometry view's legend (green: matched to the previous frames, yellow: not matched, red:
+  rejected).
+
 ### Worlds
 
 The default world is `default_warehouse`, supplied by the professor, in
@@ -361,7 +385,10 @@ make zed-usb FLIP=true    # camera upside down (images turned, left/right swappe
 - Mapping a place and saving it: [`laptop/map.sh`](laptop/map.sh) `<name>` maps into `maps/<name>.db`
   (running it again continues the same map) and records the camera to a bag; `laptop/save_map.sh <name>`,
   run before stopping, writes `maps/<name>_<time>/` (database, `map.pgm` + `map.yaml`, `cloud.ply`,
-  `poses.txt`); `laptop/replay_map.sh <name>` replays the bag. `maps/` is not committed.
+  `poses.txt`); `laptop/replay_map.sh <name>` replays the bag. `maps/` is not committed. A recording
+  someone else made replays the same way once its folder is in `maps/` under that name, e.g.
+  `maps/halls_bag_20261105-164556/` for `laptop/replay_map.sh halls`. To look at one without mapping:
+  `ros2 bag play <bag folder> --loop` and `make view-camera`.
 - Walking tips: hold the camera level and upright at the start (no IMU, so that defines "up"), move
   slowly, avoid pointing at blank walls, and walk back over the route at least once: when tracking is
   lost the map restarts in a new piece, and pieces join where you revisit a place.
@@ -429,7 +456,8 @@ It needs no sudo, network, camera or running simulation, and takes a few seconds
   failed or garbled reads, a USB disconnect, an offline or corrupt calibration download) are
   waited out instead of crashing it;
 - that invalid or missing simulated odometry is detected and dropped (`sim/sensor_checks.py`);
-- that maps survive a save/reload round trip and their statistics track incremental growth (`tools/`).
+- that maps survive a save/reload round trip and their statistics track incremental growth (`tools/`);
+- that the camera viewer reads the right topics, decodes images and colors depth right (`tools/camera_tools.py`).
 
 See [`tests/README.md`](tests/README.md) for details.
 

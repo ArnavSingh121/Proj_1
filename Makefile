@@ -45,6 +45,8 @@ DB  ?= $(HOME)/.ros/rtabmap.db
 # `make replay-flight`: which recorded flight (folder name, path or latest) and how fast
 FLIGHT ?= latest
 SPEED ?= 1.0
+# `make view-camera`: whose topics, zed (live, or a ZED recording replayed) or sim
+CAMERA ?= zed
 # `make test`: extra pytest arguments, e.g. make test PYTEST_ARGS='-k bridge -v'
 PYTEST_ARGS ?=
 
@@ -80,7 +82,7 @@ ALL_PKGS := $(BASE_PKGS) $(ROS_PKGS) $(GZ_PKGS) $(SLAM_PKGS) $(QGC_PKGS)
 
 .PHONY: help deps not-jetson base ros-repo gz-repo ros gazebo slam mavros-geo px4 models qgc qgc-run qgc-radio \
 	check test sim reset-drone camera bridge rtabmap mavros save-map save-octomap view-octomap load-map map-monitor \
-	coverage replay-flight zed-usb jetson-deps jetson-check jetson jetson-verify jetson-autostart
+	coverage replay-flight view-camera zed-usb jetson-deps jetson-check jetson jetson-verify jetson-autostart
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | \
@@ -247,6 +249,9 @@ load-map: ## Publish a saved occupancy map on /map, e.g. make load-map MAP=~/map
 
 replay-flight: ## Replay a recorded flight through RTAB-Map, e.g. make replay-flight FLIGHT=latest SPEED=2
 	./tools/replay_flight.sh $(FLIGHT) $(SPEED)
+
+view-camera: ## Camera's color and depth images side by side at full rate, live or replayed, e.g. make view-camera CAMERA=sim
+	./tools/view_camera.sh $(CAMERA)
 
 map-monitor: ## Log map growth to ~/.ros/map_growth.csv while RTAB-Map runs (sim time)
 	source $(ROS_SETUP) && python3 tools/map_monitor.py --ros-args -p use_sim_time:=true
