@@ -6,6 +6,7 @@ ZED topic names in the USB publisher and in the launch files, the ZED wrapper ov
 read the files and check that they still agree. Nothing is run except `gz sdf` and `shellcheck`
 (each skipped if not installed).
 """
+import importlib.util
 import math
 import os
 import re
@@ -18,7 +19,7 @@ import pytest
 import yaml
 
 from conftest import (PX4_MODELS, REPO, UNEVALUATED, assigned_values, declared_parameters, launch_arguments,
-                      list_items, module_constants, run, static_tf)
+                      list_items, module_constants, needs_ros_setup, run, static_tf)
 
 MODELS = REPO / 'sim/models'
 SIM_LAUNCH = REPO / 'sim/rtabmap.launch.py'
@@ -285,11 +286,60 @@ def test_rtabmap_frame_and_sync_settings():
     # The ZED (real or USB) stamps color and depth identically: exact sync, reliable QoS, wall time.
     for args in (jetson, usb):
         assert (args['frame_id'], args['approx_sync'], args['qos']) == ('zed_camera_link', 'false', '1')
-    assert jetson['use_sim_time'] == 'false'
+    assert jetson['use_sim_time'] is UNEVALUATED  # wall time, or the SVO's clock (svo_path)
     assert usb['use_sim_time'] is UNEVALUATED  # launch argument: wall time unless replaying a bag
     assert sim['rgb_topic'] == '/uav/rgb/image' and sim['depth_topic'] == '/uav/depth/image'
     assert usb['visual_odometry'] == 'true'  # no IMU over plain USB
     assert jetson['visual_odometry'] is UNEVALUATED  # chosen at launch time by use_zed_odometry
+
+
+def _jetson_launch(**overrides):
+    """Evaluates jetson/zed_rtabmap.launch.py with its defaults (plus overrides): the arguments the
+    ZED and RTAB-Map includes receive, and whether MAVROS and the flight recorder start.
+    Needs no installed zed_wrapper: the includes are told apart by their arguments, not looked up."""
+    launch = pytest.importorskip('launch')
+    from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription
+    from launch.utilities import normalize_to_list_of_substitutions, perform_substitutions
+
+    def value(v):  # a launch argument may be a str, a Substitution or a list of both
+        return perform_substitutions(context, normalize_to_list_of_substitutions(v))
+    spec = importlib.util.spec_from_file_location('zed_rtabmap_launch', JETSON_LAUNCH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    entities = module.generate_launch_description().entities
+    context = launch.LaunchContext()
+    for arg in entities:
+        if isinstance(arg, DeclareLaunchArgument):
+            default = arg.default_value and perform_substitutions(context, arg.default_value)
+            context.launch_configurations[arg.name] = overrides.get(arg.name, default or 'zed2i')
+    includes, starts = {}, {}
+    for entity in entities:
+        if isinstance(entity, IncludeLaunchDescription) and not entity.condition:
+            args = {value(k): value(v) for k, v in entity.launch_arguments}
+            includes['zed' if 'camera_model' in args else 'rtabmap'] = args
+        if isinstance(entity, (IncludeLaunchDescription, ExecuteProcess)) and entity.condition:
+            starts['flight_recorder' if isinstance(entity, ExecuteProcess) else 'mavros'] = \
+                entity.condition.evaluate(context)
+    return includes, starts
+
+
+@needs_ros_setup
+@pytest.mark.parametrize('svo_path', [None, '/data/halls.svo2'])
+def test_jetson_launch_plays_an_svo_on_its_own_clock(svo_path):
+    """svo_path plays a ZED recording instead of the camera: the ZED publishes the SVO's clock and
+    RTAB-Map follows it; with no drone, MAVROS and the flight recorder stay off."""
+    includes, starts = _jetson_launch(**({'svo_path': svo_path} if svo_path else {}))
+    zed, rtabmap = includes['zed'], includes['rtabmap']
+    replaying = 'true' if svo_path else 'false'
+    assert zed['svo_path'] == (svo_path or 'live')
+    assert zed['publish_svo_clock'] == rtabmap['use_sim_time'] == replaying
+    assert starts == {'mavros': not svo_path, 'flight_recorder': not svo_path}
+
+
+@needs_ros_setup
+def test_jetson_launch_can_still_turn_off_mavros_and_the_recorder_live():
+    _, starts = _jetson_launch(mavros='false', flight_recorder='false')
+    assert starts == {'mavros': False, 'flight_recorder': False}
 
 
 # ---- jetson/zed_params.yaml ----
@@ -325,16 +375,22 @@ def _keys(tree, prefix=''):
 
 def _wrapper_config():
     ws = Path(os.environ.get('ZED_WS', Path.home() / 'zed_ws'))
-    candidates = [ws / 'src/zed-ros2-wrapper/zed_wrapper/config/common_stereo.yaml',
-                  Path('/opt/ros/humble/share/zed_wrapper/config/common_stereo.yaml')]
-    return next((c for c in candidates if c.exists()), None)
+    candidates = [ws / 'src/zed-ros2-wrapper/zed_wrapper/config',
+                  Path('/opt/ros/humble/share/zed_wrapper/config')]
+    return next((c for c in candidates if (c / 'common_stereo.yaml').exists()), None)
+
+
+def _wrapper_keys(name):
+    return set(_keys(yaml.safe_load((_wrapper_config() / name).read_text())['/**']['ros__parameters']))
 
 
 @pytest.mark.skipif(_wrapper_config() is None, reason='zed_wrapper (common_stereo.yaml) not installed')
-def test_zed_params_keys_exist_in_the_wrapper():
-    """The wrapper silently ignores unknown keys, so a typo here would just not apply."""
-    wrapper = yaml.safe_load(_wrapper_config().read_text())['/**']['ros__parameters']
-    assert set(_keys(zed_params())) <= set(_keys(wrapper))
+@pytest.mark.parametrize('model', ['zed', 'zedm', 'zed2', 'zed2i', 'zedx', 'zedxm'])
+def test_zed_params_keys_exist_in_the_wrapper(model):
+    """The wrapper silently ignores unknown keys, so a typo here would just not apply.
+    It loads common_stereo.yaml plus <model>.yaml, which holds keys like depth.min_depth."""
+    wrapper = _wrapper_keys('common_stereo.yaml') | _wrapper_keys(f'{model}.yaml')
+    assert set(_keys(zed_params())) <= wrapper
 
 
 # ---- Publisher constants ----

@@ -334,6 +334,9 @@ def test_bridge_gazebo_topics_match_the_world_and_the_models(stubs, world):
 
 # ---- sim/rtabmap.sh, zed_usb/run.sh, jetson/run.sh ----
 
+# zed_usb/run.sh refuses to start where the ZED SDK is installed or on a Jetson; these tests run it anyway.
+ZED_USB_FORCE = {'ZED_USB_FORCE': '1'}
+
 @needs_ros_setup
 @pytest.mark.parametrize('script, launch_file, args', [
     ('sim/rtabmap.sh', 'sim/rtabmap.launch.py', ['odometry:=sim', 'lidar:=true', 'new_map:=false']),
@@ -343,7 +346,7 @@ def test_launcher_runs_its_launch_file_by_absolute_path(stubs, tmp_path, script,
     """Run from another folder: the launch file is found next to the script, not in the cwd,
     and launch arguments are passed through."""
     stubs.add('ros2')
-    result = run([str(REPO / script), *args], env=stubs.env(ROS_OVERLAY=stubs.overlay), cwd=tmp_path)
+    result = run([str(REPO / script), *args], env=stubs.env(ROS_OVERLAY=stubs.overlay, **ZED_USB_FORCE), cwd=tmp_path)
     assert result.returncode == 0, result.stderr
     # sigterm_timeout: time for RTAB-Map to save the map on Ctrl+C before launch kills it
     assert ros2_call(stubs)['argv'] == ['launch', str(REPO / launch_file), 'sigterm_timeout:=60', *args]
@@ -356,7 +359,7 @@ def test_camera_scripts_use_the_shared_memory_dds_profile(stubs, tmp_path, scrip
     """Both ends of the camera images (bridge or ZED publisher, and RTAB-Map) need the profile, or the
     images go over UDP and reach RTAB-Map late and at a few Hz. A profile the user set is kept."""
     stubs.add('ros2')
-    env = stubs.env(ROS_OVERLAY=stubs.overlay, XDG_RUNTIME_DIR=tmp_path)
+    env = stubs.env(ROS_OVERLAY=stubs.overlay, XDG_RUNTIME_DIR=tmp_path, **ZED_USB_FORCE)
     env.pop('FASTRTPS_DEFAULT_PROFILES_FILE', None)
     if own_profile:
         env['FASTRTPS_DEFAULT_PROFILES_FILE'] = own_profile
@@ -384,7 +387,7 @@ def test_fastdds_profile_is_the_default_and_uses_shared_memory_and_localhost_udp
 @needs_ros_setup
 def test_make_zed_usb_passes_flip(stubs):
     stubs.add('ros2')
-    env = stubs.env(ROS_OVERLAY=stubs.overlay)
+    env = stubs.env(ROS_OVERLAY=stubs.overlay, **ZED_USB_FORCE)
     assert run(['make', '--no-print-directory', 'zed-usb', 'FLIP=true'], env=env).returncode == 0
     assert ros2_call(stubs)['argv'][2:] == ['sigterm_timeout:=60', 'flip:=true']
 
@@ -566,6 +569,13 @@ def test_not_jetson_guard(stubs, machine, ok):
      'source /opt/ros/humble/setup.bash && python3 tools/map_monitor.py --ros-args -p use_sim_time:=true'),
     (['coverage'],
      'source /opt/ros/humble/setup.bash && python3 tools/coverage_monitor.py --ros-args -p use_sim_time:=true'),
+    (['evaluate'], 'source /opt/ros/humble/setup.bash && PYTHONNOUSERSITE=1 python3 tools/evaluate_flight.py latest'),
+    (['evaluate', 'FLIGHT=all'],
+     'source /opt/ros/humble/setup.bash && PYTHONNOUSERSITE=1 python3 tools/evaluate_flight.py all'),
+    (['sim-test', 'PX4_DIR=/px4'], 'GUI=false ./sim/sim_test.sh 1 /px4'),
+    (['sim-test', 'PX4_DIR=/px4', 'RUNS=3', 'GUI=true'], 'GUI=true ./sim/sim_test.sh 3 /px4'),
+    (['view-camera'], './tools/view_camera.sh zed'),
+    (['view-camera', 'CAMERA=sim'], './tools/view_camera.sh sim'),
     (['zed-usb'], './zed_usb/run.sh flip:=false'),
     (['zed-usb', 'FLIP=true'], './zed_usb/run.sh flip:=true'),
     (['jetson', 'ZED_MODEL=zed2i'], 'ZED_MODEL=zed2i ./jetson/run.sh'),
@@ -786,7 +796,90 @@ def test_replay_flight_refuses_while_the_simulation_runs(stubs, tmp_path):
     assert not (stubs.log / 'ros2.txt').exists()
 
 
+def test_replay_flight_refuses_a_recording_without_the_camera(stubs, tmp_path):
+    """make sim-test records without the camera images: such a flight can be scored, not replayed."""
+    folder = recorded_flight(tmp_path, '/uav/odom')
+    result = replay(stubs, tmp_path, folder.name)
+    assert result.returncode == 1 and 'without the camera' in result.stderr
+    assert not (stubs.log / 'ros2.txt').exists()
+
+
 def test_replay_flight_explains_a_missing_or_unfinished_recording(stubs, tmp_path):
     assert 'no flight' in replay(stubs, tmp_path, 'nope').stderr
     (tmp_path / 'flight_recordings' / 'cut').mkdir(parents=True)  # power cut: the bag never closed
     assert 'no closed recording' in replay(stubs, tmp_path, 'cut').stderr
+
+
+# ---- tools/view_camera.sh ----
+
+# python3 is stubbed in bash: a Python stub would run itself through the python3 stub.
+VIEW_STUB = ('echo "$(basename "$0") $*" >> "$(dirname "$0")/../log/view.txt"\n'
+             'echo "$FASTRTPS_DEFAULT_PROFILES_FILE $PYTHONNOUSERSITE" >> "$(dirname "$0")/../log/view_env.txt"\n')
+
+
+def view_camera(stubs, *args, profile=None):
+    stubs.add('python3', script=VIEW_STUB)
+    env = stubs.env(ROS_OVERLAY=stubs.overlay)
+    env.pop('FASTRTPS_DEFAULT_PROFILES_FILE', None)
+    if profile:
+        env['FASTRTPS_DEFAULT_PROFILES_FILE'] = profile
+    return run([str(REPO / 'tools/view_camera.sh'), *args], env=env)
+
+
+@needs_ros_setup
+@pytest.mark.parametrize('args, camera', [([], 'zed'), (['sim'], 'sim')])
+def test_view_camera_runs_the_viewer_for_that_camera(stubs, args, camera):
+    result = view_camera(stubs, *args)
+    assert result.returncode == 0, result.stderr
+    assert (stubs.log / 'view.txt').read_text().splitlines() == [
+        f'python3 {REPO}/tools/camera_view.py --ros-args -p camera:={camera}']
+
+
+@needs_ros_setup
+@pytest.mark.parametrize('profile', [None, '/my/profile.xml'])
+def test_view_camera_uses_the_shared_memory_profile_and_system_python_packages(stubs, profile):
+    """The images come over shared memory, as from the camera scripts, or they arrive at a few Hz;
+    a profile the user set is kept. A NumPy 2 in ~/.local would break the system OpenCV."""
+    assert view_camera(stubs, profile=profile).returncode == 0
+    expected = f'{profile or REPO / "sim/fastdds.xml"} 1'
+    assert (stubs.log / 'view_env.txt').read_text().splitlines() == [expected]
+
+
+def test_view_camera_refuses_unknown_cameras(stubs):
+    result = view_camera(stubs, 'usb')
+    assert result.returncode == 1 and "camera 'usb'" in result.stderr
+    assert not (stubs.log / 'view.txt').exists()
+
+
+# ---- sim/sim_test.sh ----
+
+def sim_test(stubs, tmp_path, *args, sim_running=False):
+    stubs.add('pgrep', script='exit 0\n' if sim_running else 'exit 1\n').add('setsid')
+    px4 = tmp_path / 'px4'
+    (px4 / 'build/px4_sitl_default/bin').mkdir(parents=True)
+    (px4 / 'build/px4_sitl_default/bin/px4').write_text('')
+    (px4 / 'build/px4_sitl_default/bin/px4').chmod(0o755)
+    env = stubs.env(ROS_OVERLAY=stubs.overlay, SIM_TESTS=tmp_path / 'sim_tests')
+    return run([str(REPO / 'sim/sim_test.sh'), *args, str(px4) if args else ''], env=env, timeout=20)
+
+
+@pytest.mark.parametrize('runs', ['0', 'two', '-1'])
+def test_sim_test_wants_a_number_of_runs(stubs, tmp_path, runs):
+    result = sim_test(stubs, tmp_path, runs)
+    assert result.returncode == 1 and 'positive number' in result.stderr
+    assert stubs.calls('setsid') == []
+
+
+def test_sim_test_refuses_while_another_simulation_runs(stubs, tmp_path):
+    result = sim_test(stubs, tmp_path, '1', sim_running=True)
+    assert result.returncode == 1 and 'already running' in result.stderr
+    assert stubs.calls('setsid') == [] and not (tmp_path / 'sim_tests').exists()
+
+
+def test_sim_test_records_without_the_camera_into_its_own_folder_and_domain():
+    script = (REPO / 'sim/sim_test.sh').read_text()
+    assert 'record_camera:=false recordings_dir:="$FLIGHTS"' in script
+    assert 'database_path:="$OUT/rtabmap.db"' in script  # never the user's ~/.ros/rtabmap.db
+    assert 'ROS_DOMAIN_ID="${SIM_TEST_DOMAIN:-42}"' in script
+    assert 'NO_GCS=true' in script  # arming without QGroundControl
+    assert 'evaluate_flight.py" --check all' in script

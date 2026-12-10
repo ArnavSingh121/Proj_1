@@ -27,9 +27,9 @@ SELF_FILTER = '--Grid/RangeMin 0.3 ' + ODOM_SELF_FILTER
 ODOM_RECOVERY = '--Odom/ResetCountdown 1'
 # What tools/flight_recorder.py records from arm to disarm: the camera, IMU and simulated odometry with the
 # sim clock (enough to replay a flight through RTAB-Map: tools/replay_flight.sh), and our outputs.
-RECORD_TOPICS = ['/uav/rgb/image', '/uav/rgb/camera_info', '/uav/depth/image', '/uav/depth/camera_info',
-                 '/uav/imu', '/uav/odom', '/clock', '/tf', '/tf_static', '/rtabmap/odom', '/rtabmap/mapPath',
-                 '/mavros/local_position/pose']
+CAMERA_TOPICS = ['/uav/rgb/image', '/uav/rgb/camera_info', '/uav/depth/image', '/uav/depth/camera_info']
+RECORD_TOPICS = CAMERA_TOPICS + ['/uav/imu', '/uav/odom', '/clock', '/tf', '/tf_static', '/rtabmap/odom',
+                                 '/rtabmap/mapPath', '/mavros/local_position/pose']
 
 
 def rtabmap_and_odometry(context):
@@ -86,9 +86,15 @@ def rtabmap_and_odometry(context):
     actions = [rtabmap, odom_relay]
     if arg('flight_recorder') == 'true':
         topics = RECORD_TOPICS + ([LIDAR_TOPIC] if lidar else [])
+        # The recorder stops below min_free_gb, sized for the camera's ~2 GB a minute; the rest is ~20 MB a minute.
+        min_free_gb = '3.0'
+        if arg('record_camera') != 'true':
+            topics = [t for t in topics if t not in CAMERA_TOPICS]
+            min_free_gb = '0.5'
         actions.append(ExecuteProcess(
             cmd=['python3', os.path.join(HERE, '..', 'tools', 'flight_recorder.py'), '--ros-args',
                  '-p', 'use_sim_time:=true', '-p', f"database:={arg('database_path')}",
+                 '-p', f"recordings_dir:={arg('recordings_dir')}", '-p', f'min_free_gb:={min_free_gb}',
                  '-p', 'topics:=' + ' '.join(topics)],
             output='screen',
             respawn=True, respawn_delay=1.0,
@@ -125,8 +131,14 @@ def generate_launch_description():
         DeclareLaunchArgument('rtabmap_viz', default_value='true', description='RTAB-Map viewer'),
         DeclareLaunchArgument(
             'flight_recorder', default_value='true',
-            description="'true' records every flight, with its map, to ~/flight_recordings "
+            description="'true' records every flight, with its map, to recordings_dir "
                         "(tools/flight_recorder.py)"),
+        DeclareLaunchArgument(
+            'recordings_dir', default_value='~/flight_recordings', description='Where flights are recorded'),
+        DeclareLaunchArgument(
+            'record_camera', default_value='true',
+            description="'false' leaves the camera images out of the recording (~2 GB a minute less); the "
+                        "flight can then be scored (tools/evaluate_flight.py) but not replayed"),
         DeclareLaunchArgument(
             'ray_tracing', default_value='false',
             description="'true' marks free space along each depth ray while mapping (Grid/RayTracing)"),

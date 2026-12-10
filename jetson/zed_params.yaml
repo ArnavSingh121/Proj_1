@@ -1,7 +1,7 @@
 # jetson/zed_params.yaml
 # Overrides for the ZED ROS 2 wrapper (v5.5.0) on the drone: publish only what RTAB-Map uses
 # (rectified RGB, depth registered to it, IMU, ZED odometry) and keep every other module off.
-# Keys are checked against zed_wrapper/config/common_stereo.yaml; unknown keys are silently ignored.
+# Keys are checked against zed_wrapper/config/common_stereo.yaml + <model>.yaml; unknown keys are silently ignored.
 
 ---
 /**:

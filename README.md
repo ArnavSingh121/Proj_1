@@ -11,7 +11,7 @@ into ROS 2. On the real drone, a Jetson runs the same mapping with a Stereolabs 
 | [`sim/`](sim) | Simulation: custom drone models, launch, bridge and RTAB-Map scripts |
 | [`jetson/`](jetson) | Real drone: install script and launch files for the Jetson + ZED |
 | [`zed_usb/`](zed_usb) | The real ZED on a laptop without an NVIDIA GPU (CPU depth, same topics as on the drone) |
-| [`tools/`](tools) | Flight recorder and replay; save, reload and monitor the occupancy map (works with all three setups) |
+| [`tools/`](tools) | Flight recorder and replay; save, reload and monitor the occupancy map; camera viewer (works with all three setups) |
 | [`tests/`](tests) | Test suite (`make test`), no simulator or camera needed |
 | [`laptop/`](laptop) | One-command scripts for the whole stack on a laptop, and the demo guide |
 | [`Makefile`](Makefile) | One-command install and run targets for both (`make help`) |
@@ -277,6 +277,77 @@ saved, and the next takeoff starts a new folder and a new map.
 
 On the Jetson, `make jetson-autostart ZED_MODEL=zed2i` starts everything at power-on.
 
+### Scoring a flight against the ground truth
+
+```bash
+make evaluate                        # the newest recorded flight
+make evaluate FLIGHT=all             # every flight, one row each, to compare repeated runs
+make evaluate FLIGHT="2026-11-10_14-03-22 2026-11-10_14-20-05"
+```
+
+[`tools/evaluate_flight.py`](tools/evaluate_flight.py) reads a flight's recording (no sim needed) and compares
+RTAB-Map's estimate with the simulator's true pose (`/uav/odom`) at the same instants:
+
+| Measure | What |
+|---|---|
+| odometry ATE (m) | Visual odometry (`/rtabmap/odom`) after the best rigid fit onto the truth (it starts in its own frame): RMSE, mean, max |
+| heading (deg) | RMS heading error after the same fit |
+| drift (%) | Aligned at takeoff only: how far off the estimate is at landing, per distance flown |
+| tracked (%) | Odometry messages with a pose; how often and how long it lost track |
+| map ATE (m) | RTAB-Map's optimized keyframe poses (`poses.txt`, saved from its database at landing), loop closures included: the pose other components get from the map |
+| map (m²) | Known, free and occupied area of the saved 2D map, and the share of the warehouse it has seen |
+
+It writes `evaluation.json` and `trajectory.csv` (true and estimated position per sample) into the flight's
+folder. With `--check` it fails a flight that misses the limits in [`tools/flight_eval.py`](tools/flight_eval.py)
+(`LIMITS`; each can be changed on the command line, see `--help`). A drone flight has no ground truth: only its
+tracking and map are scored. Fly with `ODOMETRY=visual` (the default): with `ODOMETRY=sim` RTAB-Map is handed the
+true pose and there is no odometry to score.
+
+### Automated test in the simulation
+
+```bash
+make sim-test            # one flight, ~5 minutes
+make sim-test RUNS=3     # three flights of the same route, compared
+make sim-test GUI=true   # also show Gazebo's window
+```
+
+[`sim/sim_test.sh`](sim/sim_test.sh) needs nothing else running: it starts PX4 + Gazebo (no window), the
+bridge, RTAB-Map (no viewer) and MAVROS on a ROS domain of its own (42), and flies a fixed route with nobody at
+the controls ([`sim/sim_test_flight.py`](sim/sim_test_flight.py): Offboard mode through MAVROS). The route
+([`sim/flight_route.py`](sim/flight_route.py)) is a 6 x 5 m rectangle in the open floor west and south of the
+start, 1.5 m up, at 0.4 m/s, turning on the spot at 15 deg/s at each corner and ending back at the start, so
+every run is the same scenario. The flight recorder records each run as usual; then every run is scored with
+`make evaluate`'s `--check`, everything is stopped, and the exit code says pass or fail.
+
+Results go to `~/sim_tests/<date>_<time>/`: `report.txt` (the table and the verdict), `flights/` (one
+recorded flight per run, with its map and evaluation) and `logs/`. The recordings leave out the camera images
+(`record_camera:=false`, ~2 GB a minute less), so they can be scored but not replayed.
+
+### Looking at what the camera sees
+
+`make view-camera` ([`tools/view_camera.sh`](tools/view_camera.sh)) shows the camera's color image with
+its depth image below, in one tall resizable window (1100 px high; `python3 tools/camera_view.py
+--ros-args -p height:=900` for another size), at the rate they arrive (shown in the corner), live or while
+a recording is replayed. Next to RTAB-Map's viewer, which shows only the frames it keeps for the map
+(one or two a second), it shows the recording as it really plays:
+
+```bash
+laptop/replay_map.sh halls     # terminal 1: replay a recording through RTAB-Map
+make view-camera               # terminal 2: the same recording, every frame
+make view-camera CAMERA=sim    # the simulated camera instead of the ZED
+```
+
+- `CAMERA=zed` (the default) shows the ZED's topics, whoever publishes them: `make jetson`,
+  `make zed-usb`, `make replay-flight` or `laptop/replay_map.sh` of a ZED recording, or a plain
+  `ros2 bag play <bag folder> --loop`. `CAMERA=sim` shows the simulated camera from `make bridge`.
+- Depth is colored red (0.3 m and closer) through green to blue (10 m and farther); black has no depth.
+  A strip along one side is normal for stereo depth: only one lens sees it.
+- It uses the terminal's `ROS_DOMAIN_ID` and `ROS_LOCALHOST_ONLY`, which must match the camera's or
+  replay's (the laptop scripts use 1 and 1). If no images arrive within a few seconds, it says so.
+- In RTAB-Map's viewer, the scattered green and yellow dots are the visual odometry's features, colored
+  as in its Odometry view's legend (green: matched to the previous frames, yellow: not matched, red:
+  rejected).
+
 ### Worlds
 
 The default world is `default_warehouse`, supplied by the professor, in
@@ -361,7 +432,10 @@ make zed-usb FLIP=true    # camera upside down (images turned, left/right swappe
 - Mapping a place and saving it: [`laptop/map.sh`](laptop/map.sh) `<name>` maps into `maps/<name>.db`
   (running it again continues the same map) and records the camera to a bag; `laptop/save_map.sh <name>`,
   run before stopping, writes `maps/<name>_<time>/` (database, `map.pgm` + `map.yaml`, `cloud.ply`,
-  `poses.txt`); `laptop/replay_map.sh <name>` replays the bag. `maps/` is not committed.
+  `poses.txt`); `laptop/replay_map.sh <name>` replays the bag. `maps/` is not committed. A recording
+  someone else made replays the same way once its folder is in `maps/` under that name, e.g.
+  `maps/halls_bag_20261105-164556/` for `laptop/replay_map.sh halls`. To look at one without mapping:
+  `ros2 bag play <bag folder> --loop` and `make view-camera`.
 - Walking tips: hold the camera level and upright at the start (no IMU, so that defines "up"), move
   slowly, avoid pointing at blank walls, and walk back over the route at least once: when tracking is
   lost the map restarts in a new piece, and pieces join where you revisit a place.
@@ -407,6 +481,9 @@ make jetson-verify                # while it runs: depth comes from the ZED SDK 
   `Grid/RangeMin` / `Vis/MinDepth`), so the drone's own props and legs don't end up in the map.
 - To watch the map from a laptop, use the same `ROS_DOMAIN_ID` on both and run `rtabmap_viz` there,
   or start with `rtabmap_viz:=true` if the Jetson has a screen.
+- A ZED recording (`.svo2`, e.g. from ZED Explorer) can stand in for the camera, on any machine with the
+  ZED SDK: `ZED_MODEL=zed2i ./jetson/run.sh svo_path:=$HOME/data/halls.svo2`. Everything runs on the
+  recording's clock; MAVROS and the flight recorder stay off.
 
 ## Work in progress
 
@@ -429,7 +506,13 @@ It needs no sudo, network, camera or running simulation, and takes a few seconds
   failed or garbled reads, a USB disconnect, an offline or corrupt calibration download) are
   waited out instead of crashing it;
 - that invalid or missing simulated odometry is detected and dropped (`sim/sensor_checks.py`);
-- that maps survive a save/reload round trip and their statistics track incremental growth (`tools/`).
+- that maps survive a save/reload round trip and their statistics track incremental growth (`tools/`);
+- that the camera viewer reads the right topics, decodes images and colors depth right (`tools/camera_tools.py`);
+- that flights are scored right against the ground truth, and that the sim test's route is the same every
+  time, slow enough and clear of the shelves (`tools/flight_eval.py`, `sim/flight_route.py`).
+
+`make sim-test` is the end-to-end test in the simulation (see above); it takes a few minutes and needs the
+whole simulation stack.
 
 See [`tests/README.md`](tests/README.md) for details.
 

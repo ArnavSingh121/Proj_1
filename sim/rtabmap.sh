@@ -11,4 +11,5 @@ export FASTRTPS_DEFAULT_PROFILES_FILE="${FASTRTPS_DEFAULT_PROFILES_FILE:-$(cd "$
 
 # On Ctrl+C RTAB-Map writes the map still in memory to its database, which takes more than launch's
 # default 5 s once the map is large; then launch kills it mid-write. Give it a minute.
-ros2 launch "$(cd "$(dirname "$0")" && pwd)/rtabmap.launch.py" sigterm_timeout:=60 "$@"
+# exec: a SIGINT sent to this script's process (sim/sim_test.sh) then reaches launch itself.
+exec ros2 launch "$(cd "$(dirname "$0")" && pwd)/rtabmap.launch.py" sigterm_timeout:=60 "$@"

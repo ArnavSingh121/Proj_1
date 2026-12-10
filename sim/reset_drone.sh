@@ -3,6 +3,7 @@
 # (Gazebo's own reset deletes the drone: PX4 spawns it at startup, it is not part of the world file.)
 # Usage: ./reset_drone.sh [path/to/PX4-Autopilot]   (default: ~/PX4-Autopilot)
 #        WORLD=walls ./reset_drone.sh                (must match the world launch_sim.sh runs)
+#        READY_WAIT=60 ./reset_drone.sh              (seconds to wait for the preflight checks, default 10)
 # ROS_OVERLAY=path/to/setup.bash also sources an extra workspace, as in bridge.sh.
 set -eo pipefail  # not -u: the ROS setup script reads unset variables
 
@@ -12,6 +13,7 @@ WORLD="${WORLD:-default_warehouse}"
 # Wi-Fi drop (suspend, roaming) cuts the link ("Exception sending a multicast message").
 export GZ_IP="${GZ_IP:-127.0.0.1}"
 MODEL=x500_depth_0
+READY_WAIT="${READY_WAIT:-10}"
 BIN="$PX4_DIR/build/px4_sitl_default/bin"
 if [ ! -x "$BIN/px4-commander" ]; then
   echo "No PX4 SITL build in $PX4_DIR (run make px4)" >&2
@@ -47,12 +49,13 @@ if timeout 10 ros2 service list --no-daemon 2>/dev/null | grep -qx /rtabmap/rgbd
 fi
 
 # 5. Ready to arm again once the preflight checks pass.
-for _ in $(seq 1 10); do
+for _ in $(seq 1 "$READY_WAIT"); do
   if timeout 3 "$BIN/px4-listener" vehicle_status -n 1 2>/dev/null | grep -q 'pre_flight_checks_pass: True'; then
     echo "Drone reset at the spawn point, ready for takeoff"
     exit 0
   fi
   sleep 1
 done
-echo "Drone moved to the spawn point, but PX4's preflight checks have not passed yet (see the pxh> shell)" >&2
+echo "Drone moved to the spawn point, but PX4's preflight checks have not passed in $READY_WAIT s (see the pxh> shell)" >&2
+echo "Failing: $(timeout 3 "$BIN/px4-listener" failsafe_flags -n 1 2>/dev/null | awk '$2 == "True" {printf "%s ", $1}')" >&2
 exit 1

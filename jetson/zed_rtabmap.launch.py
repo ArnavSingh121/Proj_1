@@ -17,15 +17,23 @@ ZED = '/zed/zed_node/'  # topic root of zed_wrapper v5 (camera_name 'zed', node_
 ODOM_SELF_FILTER = '--Vis/MinDepth 0.3'
 SELF_FILTER = '--Grid/RangeMin 0.3 ' + ODOM_SELF_FILTER
 # What tools/flight_recorder.py records from arm to disarm: the ZED (enough to replay a flight through
-# RTAB-Map on a laptop: tools/replay_flight.sh) and our outputs.
+# RTAB-Map on a laptop: tools/replay_flight.sh) and our outputs. The ZED publishes pose/status, when it lost
+# track (tools/evaluate_flight.py), only while something subscribes: recording it turns it on.
 RECORD_TOPICS = [ZED + 'rgb/color/rect/image', ZED + 'rgb/color/rect/camera_info', ZED + 'depth/depth_registered',
-                 ZED + 'depth/camera_info', ZED + 'imu/data', ZED + 'odom', '/tf', '/tf_static', '/rtabmap/odom',
-                 '/rtabmap/mapPath', '/mavros/local_position/pose']
+                 ZED + 'depth/camera_info', ZED + 'imu/data', ZED + 'odom', ZED + 'pose/status', '/tf', '/tf_static',
+                 '/rtabmap/odom', '/rtabmap/mapPath', '/mavros/local_position/pose']
 
 
 def generate_launch_description():
     camera_model = LaunchConfiguration('camera_model')
     use_zed_odometry = LaunchConfiguration('use_zed_odometry')
+    svo_path = LaunchConfiguration('svo_path')
+    # A recording instead of the camera: its clock drives everything, and there is no drone to talk to.
+    replaying = PythonExpression(["'false' if '", svo_path, "' == 'live' else 'true'"])
+
+    def live_and(name):
+        return IfCondition(PythonExpression(
+            ["'", LaunchConfiguration(name), "' == 'true' and '", svo_path, "' == 'live'"]))
     new_map = LaunchConfiguration('new_map')
 
     args = [
@@ -54,6 +62,10 @@ def generate_launch_description():
             'flight_recorder', default_value='true',
             description="'true' records every flight, with its map, to ~/flight_recordings "
                         "(tools/flight_recorder.py)"),
+        DeclareLaunchArgument(
+            'svo_path', default_value='live',
+            description="'live' for the camera, or the absolute path of a ZED recording (.svo/.svo2) to play "
+                        "instead, on the SVO's clock (MAVROS and the flight recorder stay off)"),
     ]
 
     zed = IncludeLaunchDescription(
@@ -66,6 +78,8 @@ def generate_launch_description():
             'publish_tf': use_zed_odometry,
             'publish_map_tf': 'false',  # RTAB-Map publishes map -> odom
             'publish_imu_tf': 'true',
+            'svo_path': svo_path,
+            'publish_svo_clock': replaying,
         }.items(),
     )
 
@@ -91,7 +105,7 @@ def generate_launch_description():
                 ["'false' if '", use_zed_odometry, "' == 'true' else 'true'"]),
             'odom_topic': PythonExpression(
                 ["'", ZED, "odom' if '", use_zed_odometry, "' == 'true' else 'odom'"]),
-            'use_sim_time': 'false',
+            'use_sim_time': replaying,
             'rtabmap_viz': LaunchConfiguration('rtabmap_viz'),
         }.items(),
     )
@@ -100,7 +114,7 @@ def generate_launch_description():
         AnyLaunchDescriptionSource(PathJoinSubstitution(
             [FindPackageShare('mavros'), 'launch', 'px4.launch'])),
         launch_arguments={'fcu_url': LaunchConfiguration('fcu_url')}.items(),
-        condition=IfCondition(LaunchConfiguration('mavros')),
+        condition=live_and('mavros'),
     )
 
     flight_recorder = ExecuteProcess(
@@ -108,7 +122,7 @@ def generate_launch_description():
              '-p', ['database:=', LaunchConfiguration('database_path')], '-p', 'topics:=' + ' '.join(RECORD_TOPICS)],
         output='screen',
         respawn=True, respawn_delay=1.0,
-        condition=IfCondition(LaunchConfiguration('flight_recorder')),
+        condition=live_and('flight_recorder'),
     )
 
     return LaunchDescription(args + [zed, rtabmap, mavros, flight_recorder])
