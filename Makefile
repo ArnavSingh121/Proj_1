@@ -250,7 +250,7 @@ load-map: ## Publish a saved occupancy map on /map, e.g. make load-map MAP=~/map
 replay-flight: ## Replay a recorded flight through RTAB-Map, e.g. make replay-flight FLIGHT=latest SPEED=2
 	./tools/replay_flight.sh $(FLIGHT) $(SPEED)
 
-view-camera: ## Camera's color and depth images side by side at full rate, live or replayed, e.g. make view-camera CAMERA=sim
+view-camera: ## Camera's color image over its depth image at full rate, live or replayed, e.g. make view-camera CAMERA=sim
 	./tools/view_camera.sh $(CAMERA)
 
 map-monitor: ## Log map growth to ~/.ros/map_growth.csv while RTAB-Map runs (sim time)

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-# Shows the camera's color and depth images side by side in one resizable window, at the rate they
-# arrive, live or from a recording being replayed (e.g. next to RTAB-Map's viewer, which shows only the
-# frames it keeps): depth colored red (near) to blue (far), black where there is none; the frame rate
-# in the corner. q or Esc in the window, closing it, or Ctrl+C stops it.
+# Shows the camera's color image with its depth image below, in one tall resizable window that fits
+# beside RTAB-Map's viewer (which shows only the frames it keeps), at the rate the images arrive, live
+# or from a recording being replayed: depth colored red (near) to blue (far), black where there is
+# none; the frame rate in the corner. q or Esc in the window, closing it, or Ctrl+C stops it.
 # Usage: ./tools/view_camera.sh [zed|sim]   (make view-camera CAMERA=sim)
-#        python3 tools/camera_view.py --ros-args -p camera:=zed -p near:=0.3 -p far:=10.0 -p width:=1800
+#        python3 tools/camera_view.py --ros-args -p camera:=zed -p near:=0.3 -p far:=10.0 -p height:=1100
 # If a NumPy 2 in ~/.local breaks the system OpenCV, run with PYTHONNOUSERSITE=1 (view_camera.sh does).
 import collections
 import os
@@ -19,7 +19,7 @@ from sensor_msgs.msg import Image
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import camera_tools  # noqa: E402
 
-WINDOW = 'Camera: color | depth'
+WINDOW = 'Camera: color / depth'
 # After this long without images, say what is probably missing.
 WAIT_HINT_S = 3.0
 # The frame rate shown is over this last stretch of time.
@@ -32,14 +32,14 @@ class CameraView(Node):
         self.declare_parameter('camera', 'zed')
         self.declare_parameter('near', 0.3)
         self.declare_parameter('far', 10.0)
-        self.declare_parameter('width', 1800)
+        self.declare_parameter('height', 1100)  # window height in pixels; the width follows the images
         camera = self.get_parameter('camera').value
         if camera not in camera_tools.CAMERAS:
             raise SystemExit(f"camera:={camera}: use one of {', '.join(camera_tools.CAMERAS)}")
         color_topic, depth_topic = camera_tools.CAMERAS[camera]
         self.near = self.get_parameter('near').value
         self.far = self.get_parameter('far').value
-        self.width = self.get_parameter('width').value
+        self.height = self.get_parameter('height').value
         self.color = None
         self.depth = None
         self.fresh = False
@@ -81,12 +81,12 @@ def main():
                 continue
             if node.fresh:
                 node.fresh = False
-                frame = camera_tools.side_by_side(node.color, node.depth, node.near, node.far, node.fps())
+                frame = camera_tools.color_over_depth(node.color, node.depth, node.near, node.far, node.fps())
                 if not window:
                     window = True
                     print('Showing the images. q or Esc to quit.', flush=True)
                     cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
-                    cv2.resizeWindow(WINDOW, node.width, node.width * frame.shape[0] // frame.shape[1])
+                    cv2.resizeWindow(WINDOW, node.height * frame.shape[1] // frame.shape[0], node.height)
                 cv2.imshow(WINDOW, frame)
             key = cv2.waitKey(1) & 0xFF
             # A new window reports itself invisible until it is mapped: closed means seen, then gone.

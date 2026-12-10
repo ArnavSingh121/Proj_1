@@ -1,5 +1,5 @@
 # tools/camera_tools.py, behind the camera viewer (make view-camera): the topics it reads are the ones
-# RTAB-Map maps from, image pixels are decoded right, and depth is colored near-to-far next to the color.
+# RTAB-Map maps from, image pixels are decoded right, and depth is colored near-to-far below the color.
 import numpy as np
 import pytest
 
@@ -59,18 +59,18 @@ def test_depth_is_red_near_blue_far_and_black_without_depth():
     assert not np.any([b[2:], g[2:], r[2:]])  # NaN, 0 and inf: no depth, black
 
 
-def test_side_by_side_puts_depth_right_of_color_at_its_size():
+def test_depth_goes_below_color_at_its_size():
     color = np.full((4, 6, 3), 200, np.uint8)
-    frame = camera_tools.side_by_side(color, np.ones((2, 3), np.float32), 0.3, 10.0)
-    assert frame.shape == (4, 12, 3)
-    assert np.array_equal(frame[:, :6], color)
+    frame = camera_tools.color_over_depth(color, np.ones((2, 3), np.float32), 0.3, 10.0)
+    assert frame.shape == (8, 6, 3)
+    assert np.array_equal(frame[:4], color)
     assert np.array_equal(color, np.full((4, 6, 3), 200, np.uint8))  # the frame rate is drawn on a copy
 
 
 def test_the_frame_rate_is_written_on_the_color_image_only_when_given():
     color = np.zeros((60, 200, 3), np.uint8)
     depth = np.ones((60, 200), np.float32)
-    plain = camera_tools.side_by_side(color, depth, 0.3, 10.0)
-    with_fps = camera_tools.side_by_side(color, depth, 0.3, 10.0, fps=30)
-    assert not plain[:, :200].any() and with_fps[:, :200].any()
-    assert np.array_equal(plain[:, 200:], with_fps[:, 200:])
+    plain = camera_tools.color_over_depth(color, depth, 0.3, 10.0)
+    with_fps = camera_tools.color_over_depth(color, depth, 0.3, 10.0, fps=30)
+    assert not plain[:60].any() and with_fps[:60].any()
+    assert np.array_equal(plain[60:], with_fps[60:])

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Shows what the camera sees, at the rate it arrives, live or from a recording being replayed: its color
-# and depth images side by side (tools/camera_view.py). Handy next to RTAB-Map's viewer, which shows
-# only the frames it keeps for the map.
+# image with the depth image below (tools/camera_view.py), in a tall window that fits beside RTAB-Map's
+# viewer, which shows only the frames it keeps for the map.
 # Usage: ./tools/view_camera.sh [zed|sim]   (make view-camera)
 #   zed: the ZED's topics, from make jetson, make zed-usb, make replay-flight, laptop/replay_map.sh or
 #        `ros2 bag play` of a ZED recording;  sim: the simulated camera (make bridge)

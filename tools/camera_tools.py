@@ -42,16 +42,17 @@ def colorize_depth(depth, near, far):
     return img
 
 
-def side_by_side(color, depth, near, far, fps=None):
-    """Color on the left and colored depth on the right, depth scaled to the color image's size; with
-    `fps`, the rate the images arrive at is written in the color image's corner."""
+def color_over_depth(color, depth, near, far, fps=None):
+    """Color on top and colored depth below it, depth scaled to the color image's size: a tall picture
+    that fits beside RTAB-Map's viewer. With `fps`, the rate the images arrive at is written in the
+    color image's corner."""
     h, w = color.shape[:2]
-    left = color.copy()
-    right = cv2.resize(colorize_depth(depth, near, far), (w, h), interpolation=cv2.INTER_NEAREST)
+    top = color.copy()
+    bottom = cv2.resize(colorize_depth(depth, near, far), (w, h), interpolation=cv2.INTER_NEAREST)
     if fps is not None:
-        _label(left, f'{fps:.0f} fps')
-    _label(right, f'{near:g} m red - {far:g} m blue, black: no depth')
-    return np.hstack([left, right])
+        _label(top, f'{fps:.0f} fps')
+    _label(bottom, f'{near:g} m red - {far:g} m blue, black: no depth')
+    return np.vstack([top, bottom])
 
 
 def _label(img, text):

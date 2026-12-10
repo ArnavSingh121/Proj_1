@@ -279,8 +279,9 @@ On the Jetson, `make jetson-autostart ZED_MODEL=zed2i` starts everything at powe
 
 ### Looking at what the camera sees
 
-`make view-camera` ([`tools/view_camera.sh`](tools/view_camera.sh)) shows the camera's color and depth
-images side by side in one resizable window, at the rate they arrive (shown in the corner), live or while
+`make view-camera` ([`tools/view_camera.sh`](tools/view_camera.sh)) shows the camera's color image with
+its depth image below, in one tall resizable window (1100 px high; `python3 tools/camera_view.py
+--ros-args -p height:=900` for another size), at the rate they arrive (shown in the corner), live or while
 a recording is replayed. Next to RTAB-Map's viewer, which shows only the frames it keeps for the map
 (one or two a second), it shows the recording as it really plays:
 
