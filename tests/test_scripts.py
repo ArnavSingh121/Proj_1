@@ -334,6 +334,9 @@ def test_bridge_gazebo_topics_match_the_world_and_the_models(stubs, world):
 
 # ---- sim/rtabmap.sh, zed_usb/run.sh, jetson/run.sh ----
 
+# zed_usb/run.sh refuses to start where the ZED SDK is installed or on a Jetson; these tests run it anyway.
+ZED_USB_FORCE = {'ZED_USB_FORCE': '1'}
+
 @needs_ros_setup
 @pytest.mark.parametrize('script, launch_file, args', [
     ('sim/rtabmap.sh', 'sim/rtabmap.launch.py', ['odometry:=sim', 'lidar:=true', 'new_map:=false']),
@@ -343,7 +346,7 @@ def test_launcher_runs_its_launch_file_by_absolute_path(stubs, tmp_path, script,
     """Run from another folder: the launch file is found next to the script, not in the cwd,
     and launch arguments are passed through."""
     stubs.add('ros2')
-    result = run([str(REPO / script), *args], env=stubs.env(ROS_OVERLAY=stubs.overlay), cwd=tmp_path)
+    result = run([str(REPO / script), *args], env=stubs.env(ROS_OVERLAY=stubs.overlay, **ZED_USB_FORCE), cwd=tmp_path)
     assert result.returncode == 0, result.stderr
     # sigterm_timeout: time for RTAB-Map to save the map on Ctrl+C before launch kills it
     assert ros2_call(stubs)['argv'] == ['launch', str(REPO / launch_file), 'sigterm_timeout:=60', *args]
@@ -356,7 +359,7 @@ def test_camera_scripts_use_the_shared_memory_dds_profile(stubs, tmp_path, scrip
     """Both ends of the camera images (bridge or ZED publisher, and RTAB-Map) need the profile, or the
     images go over UDP and reach RTAB-Map late and at a few Hz. A profile the user set is kept."""
     stubs.add('ros2')
-    env = stubs.env(ROS_OVERLAY=stubs.overlay, XDG_RUNTIME_DIR=tmp_path)
+    env = stubs.env(ROS_OVERLAY=stubs.overlay, XDG_RUNTIME_DIR=tmp_path, **ZED_USB_FORCE)
     env.pop('FASTRTPS_DEFAULT_PROFILES_FILE', None)
     if own_profile:
         env['FASTRTPS_DEFAULT_PROFILES_FILE'] = own_profile
@@ -384,7 +387,7 @@ def test_fastdds_profile_is_the_default_and_uses_shared_memory_and_localhost_udp
 @needs_ros_setup
 def test_make_zed_usb_passes_flip(stubs):
     stubs.add('ros2')
-    env = stubs.env(ROS_OVERLAY=stubs.overlay)
+    env = stubs.env(ROS_OVERLAY=stubs.overlay, **ZED_USB_FORCE)
     assert run(['make', '--no-print-directory', 'zed-usb', 'FLIP=true'], env=env).returncode == 0
     assert ros2_call(stubs)['argv'][2:] == ['sigterm_timeout:=60', 'flip:=true']
 

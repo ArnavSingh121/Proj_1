@@ -325,16 +325,22 @@ def _keys(tree, prefix=''):
 
 def _wrapper_config():
     ws = Path(os.environ.get('ZED_WS', Path.home() / 'zed_ws'))
-    candidates = [ws / 'src/zed-ros2-wrapper/zed_wrapper/config/common_stereo.yaml',
-                  Path('/opt/ros/humble/share/zed_wrapper/config/common_stereo.yaml')]
-    return next((c for c in candidates if c.exists()), None)
+    candidates = [ws / 'src/zed-ros2-wrapper/zed_wrapper/config',
+                  Path('/opt/ros/humble/share/zed_wrapper/config')]
+    return next((c for c in candidates if (c / 'common_stereo.yaml').exists()), None)
+
+
+def _wrapper_keys(name):
+    return set(_keys(yaml.safe_load((_wrapper_config() / name).read_text())['/**']['ros__parameters']))
 
 
 @pytest.mark.skipif(_wrapper_config() is None, reason='zed_wrapper (common_stereo.yaml) not installed')
-def test_zed_params_keys_exist_in_the_wrapper():
-    """The wrapper silently ignores unknown keys, so a typo here would just not apply."""
-    wrapper = yaml.safe_load(_wrapper_config().read_text())['/**']['ros__parameters']
-    assert set(_keys(zed_params())) <= set(_keys(wrapper))
+@pytest.mark.parametrize('model', ['zed', 'zedm', 'zed2', 'zed2i', 'zedx', 'zedxm'])
+def test_zed_params_keys_exist_in_the_wrapper(model):
+    """The wrapper silently ignores unknown keys, so a typo here would just not apply.
+    It loads common_stereo.yaml plus <model>.yaml, which holds keys like depth.min_depth."""
+    wrapper = _wrapper_keys('common_stereo.yaml') | _wrapper_keys(f'{model}.yaml')
+    assert set(_keys(zed_params())) <= wrapper
 
 
 # ---- Publisher constants ----
