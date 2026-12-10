@@ -30,11 +30,14 @@ Everything it needs is installed by `make deps`: pytest, NumPy, OpenCV and PyYAM
 | [`test_map_tools.py`](test_map_tools.py) | 2: unit | `tools/map_tools.py`: map statistics, PGM orientation and round trip, `map_server` YAML, save and reload. |
 | [`test_camera_tools.py`](test_camera_tools.py) | 2: unit | `tools/camera_tools.py`, behind `make view-camera`: the viewer reads the topics RTAB-Map maps from, for the ZED and the sim. Color (`bgr8`, `rgb8`, `bgra8`, `rgba8`, padded rows) and depth (`32FC1` meters, `16UC1` millimeters) images decode right. Depth is colored red near, blue far, black where missing, below the color image, which has the frame rate in its corner. |
 | [`test_flight_tools.py`](test_flight_tools.py) | 2: unit | `tools/flight_tools.py`, used by the flight recorder: arm/disarm become takeoff/landing events, a lost PX4 link is neither, a restart mid-flight keeps the map; flight folders, `latest`, `flight.json` and recording summaries. |
+| [`test_flight_eval.py`](test_flight_eval.py) | 2: unit | `tools/flight_eval.py` and `tools/evaluate_flight.py`, behind `make evaluate` and `make sim-test`. An estimate in another frame but otherwise right scores zero; drift, noise and the end error show up as they should; truth is interpolated to each estimate's time (headings through ±180° included) but never across a gap; RTAB-Map's lost-track poses are recognized and counted; the saved map is measured; the limits fail what they should; a drone flight (no truth) is not judged. `sim/flight_route.py`: the route starts and ends at the start point, moves or turns but never both, stays under its speeds, faces the way it flies, has no setpoint jumps and stays clear of the warehouse's shelves and pole. |
 | [`test_scripts.py`](test_scripts.py) | 3: scripts and Makefile | What each script would run, with stubbed `ros2`, `make`, `curl`, `dpkg`, `sudo`, …. `install_models.sh` copies files and keeps `.orig` backups. `launch_sim.sh` picks the world and PX4 folder. `tools/replay_flight.sh` replays a simulated or a drone flight with the right launch file and topics, never into the recorded map, and refuses while the sim runs. `tools/view_camera.sh` runs the image viewer for the chosen camera, over the shared-memory profile, and refuses unknown cameras. `bridge.sh` publishes exactly the README's input topics (including the lidar), from Gazebo topics that exist in our models. The launchers find their launch files and pass arguments through. `jetson/run.sh` requires `ZED_MODEL`. `jetson/install.sh` maps L4T versions to ZED SDK versions and its `--check` changes nothing. The Makefile's help, `.PHONY` list, aarch64 guard, run and map targets (`ODOMETRY`, `LIDAR`, `NEW_MAP`, `OUT`, `MAP`) and `make check` report (every model file compared) are checked. |
 
-Not covered yet are tier 4 (evaluating the launch descriptions with the ROS launch API) and tier 5
-(`launch_testing` of the publisher on a ROS graph), plus end-to-end runs of the simulation and the
-drone.
+End-to-end runs of the simulation are `make sim-test` (see the main README): it flies a fixed route in
+Gazebo with nobody at the controls, then scores each flight against the ground truth and passes or fails.
+It needs the whole simulation stack and a few minutes, so it is not part of `make test`. Not covered yet are
+tier 4 (evaluating the launch descriptions with the ROS launch API), tier 5 (`launch_testing` of the publisher
+on a ROS graph) and runs on the drone.
 
 ## How the tests avoid the real system
 

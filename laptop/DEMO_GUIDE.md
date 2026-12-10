@@ -68,4 +68,3 @@ Any ROS 2 node can subscribe to `/map` (`nav_msgs/OccupancyGrid`, QoS transient 
 - The real-drone path (Jetson + ZED + PX4) uses the same recorder with the ZED topics, but it hasn't
   been run on the drone hardware yet.
 - Real-camera hallway maps mark too much as obstacle (cause not confirmed yet).
-- The changes are on GitHub branch `flight-recordings`, not merged into `main` yet (needs a PR review).

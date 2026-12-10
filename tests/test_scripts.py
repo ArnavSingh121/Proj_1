@@ -566,6 +566,11 @@ def test_not_jetson_guard(stubs, machine, ok):
      'source /opt/ros/humble/setup.bash && python3 tools/map_monitor.py --ros-args -p use_sim_time:=true'),
     (['coverage'],
      'source /opt/ros/humble/setup.bash && python3 tools/coverage_monitor.py --ros-args -p use_sim_time:=true'),
+    (['evaluate'], 'source /opt/ros/humble/setup.bash && PYTHONNOUSERSITE=1 python3 tools/evaluate_flight.py latest'),
+    (['evaluate', 'FLIGHT=all'],
+     'source /opt/ros/humble/setup.bash && PYTHONNOUSERSITE=1 python3 tools/evaluate_flight.py all'),
+    (['sim-test', 'PX4_DIR=/px4'], 'GUI=false ./sim/sim_test.sh 1 /px4'),
+    (['sim-test', 'PX4_DIR=/px4', 'RUNS=3', 'GUI=true'], 'GUI=true ./sim/sim_test.sh 3 /px4'),
     (['view-camera'], './tools/view_camera.sh zed'),
     (['view-camera', 'CAMERA=sim'], './tools/view_camera.sh sim'),
     (['zed-usb'], './zed_usb/run.sh flip:=false'),
@@ -788,6 +793,14 @@ def test_replay_flight_refuses_while_the_simulation_runs(stubs, tmp_path):
     assert not (stubs.log / 'ros2.txt').exists()
 
 
+def test_replay_flight_refuses_a_recording_without_the_camera(stubs, tmp_path):
+    """make sim-test records without the camera images: such a flight can be scored, not replayed."""
+    folder = recorded_flight(tmp_path, '/uav/odom')
+    result = replay(stubs, tmp_path, folder.name)
+    assert result.returncode == 1 and 'without the camera' in result.stderr
+    assert not (stubs.log / 'ros2.txt').exists()
+
+
 def test_replay_flight_explains_a_missing_or_unfinished_recording(stubs, tmp_path):
     assert 'no flight' in replay(stubs, tmp_path, 'nope').stderr
     (tmp_path / 'flight_recordings' / 'cut').mkdir(parents=True)  # power cut: the bag never closed
@@ -833,3 +846,37 @@ def test_view_camera_refuses_unknown_cameras(stubs):
     result = view_camera(stubs, 'usb')
     assert result.returncode == 1 and "camera 'usb'" in result.stderr
     assert not (stubs.log / 'view.txt').exists()
+
+
+# ---- sim/sim_test.sh ----
+
+def sim_test(stubs, tmp_path, *args, sim_running=False):
+    stubs.add('pgrep', script='exit 0\n' if sim_running else 'exit 1\n').add('setsid')
+    px4 = tmp_path / 'px4'
+    (px4 / 'build/px4_sitl_default/bin').mkdir(parents=True)
+    (px4 / 'build/px4_sitl_default/bin/px4').write_text('')
+    (px4 / 'build/px4_sitl_default/bin/px4').chmod(0o755)
+    env = stubs.env(ROS_OVERLAY=stubs.overlay, SIM_TESTS=tmp_path / 'sim_tests')
+    return run([str(REPO / 'sim/sim_test.sh'), *args, str(px4) if args else ''], env=env, timeout=20)
+
+
+@pytest.mark.parametrize('runs', ['0', 'two', '-1'])
+def test_sim_test_wants_a_number_of_runs(stubs, tmp_path, runs):
+    result = sim_test(stubs, tmp_path, runs)
+    assert result.returncode == 1 and 'positive number' in result.stderr
+    assert stubs.calls('setsid') == []
+
+
+def test_sim_test_refuses_while_another_simulation_runs(stubs, tmp_path):
+    result = sim_test(stubs, tmp_path, '1', sim_running=True)
+    assert result.returncode == 1 and 'already running' in result.stderr
+    assert stubs.calls('setsid') == [] and not (tmp_path / 'sim_tests').exists()
+
+
+def test_sim_test_records_without_the_camera_into_its_own_folder_and_domain():
+    script = (REPO / 'sim/sim_test.sh').read_text()
+    assert 'record_camera:=false recordings_dir:="$FLIGHTS"' in script
+    assert 'database_path:="$OUT/rtabmap.db"' in script  # never the user's ~/.ros/rtabmap.db
+    assert 'ROS_DOMAIN_ID="${SIM_TEST_DOMAIN:-42}"' in script
+    assert 'NO_GCS=true' in script  # arming without QGroundControl
+    assert 'evaluate_flight.py" --check all' in script

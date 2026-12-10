@@ -277,6 +277,52 @@ saved, and the next takeoff starts a new folder and a new map.
 
 On the Jetson, `make jetson-autostart ZED_MODEL=zed2i` starts everything at power-on.
 
+### Scoring a flight against the ground truth
+
+```bash
+make evaluate                        # the newest recorded flight
+make evaluate FLIGHT=all             # every flight, one row each, to compare repeated runs
+make evaluate FLIGHT="2026-11-10_14-03-22 2026-11-10_14-20-05"
+```
+
+[`tools/evaluate_flight.py`](tools/evaluate_flight.py) reads a flight's recording (no sim needed) and compares
+RTAB-Map's estimate with the simulator's true pose (`/uav/odom`) at the same instants:
+
+| Measure | What |
+|---|---|
+| odometry ATE (m) | Visual odometry (`/rtabmap/odom`) after the best rigid fit onto the truth (it starts in its own frame): RMSE, mean, max |
+| heading (deg) | RMS heading error after the same fit |
+| drift (%) | Aligned at takeoff only: how far off the estimate is at landing, per distance flown |
+| tracked (%) | Odometry messages with a pose; how often and how long it lost track |
+| map ATE (m) | RTAB-Map's optimized keyframe poses (`poses.txt`, saved from its database at landing), loop closures included: the pose other components get from the map |
+| map (m²) | Known, free and occupied area of the saved 2D map, and the share of the warehouse it has seen |
+
+It writes `evaluation.json` and `trajectory.csv` (true and estimated position per sample) into the flight's
+folder. With `--check` it fails a flight that misses the limits in [`tools/flight_eval.py`](tools/flight_eval.py)
+(`LIMITS`; each can be changed on the command line, see `--help`). A drone flight has no ground truth: only its
+tracking and map are scored. Fly with `ODOMETRY=visual` (the default): with `ODOMETRY=sim` RTAB-Map is handed the
+true pose and there is no odometry to score.
+
+### Automated test in the simulation
+
+```bash
+make sim-test            # one flight, ~5 minutes
+make sim-test RUNS=3     # three flights of the same route, compared
+make sim-test GUI=true   # also show Gazebo's window
+```
+
+[`sim/sim_test.sh`](sim/sim_test.sh) needs nothing else running: it starts PX4 + Gazebo (no window), the
+bridge, RTAB-Map (no viewer) and MAVROS on a ROS domain of its own (42), and flies a fixed route with nobody at
+the controls ([`sim/sim_test_flight.py`](sim/sim_test_flight.py): Offboard mode through MAVROS). The route
+([`sim/flight_route.py`](sim/flight_route.py)) is a 6 x 5 m rectangle in the open floor west and south of the
+start, 1.5 m up, at 0.4 m/s, turning on the spot at 15 deg/s at each corner and ending back at the start, so
+every run is the same scenario. The flight recorder records each run as usual; then every run is scored with
+`make evaluate`'s `--check`, everything is stopped, and the exit code says pass or fail.
+
+Results go to `~/sim_tests/<date>_<time>/`: `report.txt` (the table and the verdict), `flights/` (one
+recorded flight per run, with its map and evaluation) and `logs/`. The recordings leave out the camera images
+(`record_camera:=false`, ~2 GB a minute less), so they can be scored but not replayed.
+
 ### Looking at what the camera sees
 
 `make view-camera` ([`tools/view_camera.sh`](tools/view_camera.sh)) shows the camera's color image with
@@ -458,7 +504,12 @@ It needs no sudo, network, camera or running simulation, and takes a few seconds
   waited out instead of crashing it;
 - that invalid or missing simulated odometry is detected and dropped (`sim/sensor_checks.py`);
 - that maps survive a save/reload round trip and their statistics track incremental growth (`tools/`);
-- that the camera viewer reads the right topics, decodes images and colors depth right (`tools/camera_tools.py`).
+- that the camera viewer reads the right topics, decodes images and colors depth right (`tools/camera_tools.py`);
+- that flights are scored right against the ground truth, and that the sim test's route is the same every
+  time, slow enough and clear of the shelves (`tools/flight_eval.py`, `sim/flight_route.py`).
+
+`make sim-test` is the end-to-end test in the simulation (see above); it takes a few minutes and needs the
+whole simulation stack.
 
 See [`tests/README.md`](tests/README.md) for details.
 

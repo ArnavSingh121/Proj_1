@@ -27,7 +27,11 @@ if [ -n "${ROS_OVERLAY:-}" ]; then source "$ROS_OVERLAY"; fi
 # for RTAB-Map. A profile you set yourself is kept.
 export FASTRTPS_DEFAULT_PROFILES_FILE="${FASTRTPS_DEFAULT_PROFILES_FILE:-$HERE/sim/fastdds.xml}"
 
-if grep -q '/uav/rgb/image' "$BAG/metadata.yaml"; then
+if ! grep -q '/uav/rgb/image' "$BAG/metadata.yaml" && grep -q '/uav/odom' "$BAG/metadata.yaml"; then
+  # make sim-test records without the camera (record_camera:=false): nothing for RTAB-Map to map from.
+  echo "error: $FLIGHT was recorded without the camera, so it cannot be replayed (score it: make evaluate)" >&2
+  exit 1
+elif grep -q '/uav/rgb/image' "$BAG/metadata.yaml"; then
   # Simulated flight: the recorded /clock drives sim time. The recorder stays off, or the replay would
   # record itself.
   TOPICS=(/uav/rgb/image /uav/rgb/camera_info /uav/depth/image /uav/depth/camera_info /uav/odom /clock)
